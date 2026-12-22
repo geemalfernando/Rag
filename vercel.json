@@ -3,7 +3,8 @@
   "services": {
     "rag": {
       "root": ".",
-      "buildCommand": "pip install uv && uv sync --frozen --no-dev"
+      "buildCommand": "pip install uv && uv sync --frozen --no-dev",
+      "entrypoint": "app:app"
     }
   },
   "rewrites": [
