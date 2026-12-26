@@ -32,7 +32,7 @@ class RAG:
     def __init__(self, settings: Settings | None = None):
         self.settings = settings or Settings.from_env()
         self.gemini = Gemini(self.settings)
-        self.store = VectorStore.load(self.settings.store_dir, EMBED_DIM)
+        self.store = VectorStore.load(self.settings.store_dir, EMBED_DIM, self.settings.index_settings)
         self.indexer = Indexer(self.store, self.gemini, self.settings.chunk_size, self.settings.chunk_overlap)
         self.team = Orchestrator(self.gemini, self.store)
 

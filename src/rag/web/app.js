@@ -29,6 +29,8 @@ function describeSync(report) {
   if (report.added.length) parts.push(`added ${report.added.join(", ")}`);
   if (report.updated.length) parts.push(`re-indexed ${report.updated.join(", ")}`);
   if (report.removed.length) parts.push(`removed ${report.removed.join(", ")}`);
+  const failed = Object.keys(report.failed || {});
+  if (failed.length) parts.push(`could not read ${failed.join(", ")}`);
   return parts.length ? `Synced: ${parts.join("; ")}` : "No changes — nothing to re-index";
 }
 

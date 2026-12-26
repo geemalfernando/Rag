@@ -27,6 +27,11 @@ class Settings:
             chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", "150")),
         )
 
+    @property
+    def index_settings(self) -> dict:
+        """Everything that changes the vectors. A different value means the index has to be built again."""
+        return {"embed_model": self.embed_model, "chunk_size": self.chunk_size, "chunk_overlap": self.chunk_overlap}
+
     def require_key(self) -> str:
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY is not set. Copy .env.example to .env and add your key.")

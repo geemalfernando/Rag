@@ -21,6 +21,7 @@ def _print_report(report: SyncReport) -> None:
     print(
         f"{len(report.added)} added, {len(report.updated)} updated, "
         f"{len(report.removed)} removed, {len(report.unchanged)} unchanged"
+        + (f", {len(report.failed)} could not be read" if report.failed else "")
     )
 
 

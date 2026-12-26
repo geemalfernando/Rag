@@ -8,7 +8,7 @@ from typing import Protocol
 import numpy as np
 
 from rag.chunking import chunk_text
-from rag.loaders import find_documents, load_text
+from rag.loaders import UnreadableDocument, find_documents, load_text
 from rag.store import DocRecord, VectorStore
 
 
@@ -22,6 +22,7 @@ class SyncReport:
     updated: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)  # file -> why it could not be read
 
     @property
     def changed(self) -> bool:
@@ -51,7 +52,17 @@ class Indexer:
             report.unchanged.append(key)
             return
 
-        chunks = chunk_text(load_text(path), self.chunk_size, self.chunk_overlap)
+        try:
+            text = load_text(path)
+        except UnreadableDocument as exc:
+            # Drop the old text too: it no longer matches the file. Not recording it means the next sync tries again.
+            report.failed[key] = str(exc)
+            if existing:
+                self.store.remove_doc(key)
+                report.removed.append(key)
+            return
+
+        chunks = chunk_text(text, self.chunk_size, self.chunk_overlap)
         if chunks:
             self.store.upsert_doc(key, digest, chunks, self.embedder.embed_documents(chunks))
         else:
@@ -64,21 +75,25 @@ class Indexer:
         """Index new or edited files under root; with prune, drop ones that were deleted."""
         report = SyncReport()
         found = find_documents(root)
-        for path in found:
-            self.index_file(path, report)
-
-        if prune:
-            present = {doc_key(p) for p in found}
-            scope = doc_key(root)
-            for key in list(self.store.docs):
-                inside = key == scope or key.startswith(scope.rstrip("/") + "/")
-                if inside and key not in present:
-                    self.store.remove_doc(key)
-                    report.removed.append(key)
-
-        if report.changed:
-            self.store.save()
+        try:
+            for path in found:
+                self.index_file(path, report)
+            if prune:
+                self._prune(root, found, report)
+        finally:
+            # Also when embedding fails halfway, so the finished files are not embedded again next time.
+            if report.changed:
+                self.store.save()
         return report
+
+    def _prune(self, root: Path, found: list[Path], report: SyncReport) -> None:
+        present = {doc_key(p) for p in found}
+        scope = doc_key(root)
+        for key in list(self.store.docs):
+            inside = key == scope or key.startswith(scope.rstrip("/") + "/")
+            if inside and key not in present:
+                self.store.remove_doc(key)
+                report.removed.append(key)
 
     def remove(self, path: Path) -> bool:
         key = doc_key(path)
