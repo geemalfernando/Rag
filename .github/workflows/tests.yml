@@ -1,14 +1,32 @@
 name: tests
-
-on: [push, pull_request]
-
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --python 3.12
+      # full commit hashes, because a tag can be moved to other code. Dependabot keeps them fresh.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uvx ruff@0.14 check .
       # Live Gemini tests are left out here so CI doesn't eat the free-tier quota.
       - name: Offline tests
         run: uv run pytest -m "not gemini"
+      - name: Known vulnerabilities in packages
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt > /tmp/req.txt
+          uvx pip-audit==2.10.1 -r /tmp/req.txt --require-hashes --disable-pip
