@@ -66,7 +66,8 @@ def _doc_path(name: str) -> Path:
 
 
 def _report(report: SyncReport) -> dict:
-    names = lambda items: [Path(p).name for p in items]
+    def names(items):
+        return [Path(p).name for p in items]
     return {
         "added": names(report.added),
         "updated": names(report.updated),
