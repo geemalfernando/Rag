@@ -1,7 +1,11 @@
 """HTTP API + static frontend. Documents live in a folder on disk; every change re-syncs the index."""
 
+import base64
+import io
+import logging
 import os
 import re
+import secrets
 import shutil
 import threading
 from contextlib import asynccontextmanager
@@ -9,13 +13,14 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field
 
 from rag.indexer import SyncReport
-from rag.loaders import SUPPORTED_SUFFIXES, TEXT_SUFFIXES
+from rag.loaders import SUPPORTED_SUFFIXES, TEXT_SUFFIXES, UnreadableDocument, pdf_text
 from rag.pipeline import RAG
 
 DOCS_DIR = Path(os.getenv("RAG_DOCS_DIR", "data/docs")).resolve()
@@ -25,6 +30,7 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_DOCS = 100
 _NAME_RE = re.compile(r"^[\w\- .()]+$")
 
+log = logging.getLogger("rag")
 _lock = threading.Lock()
 _rag: RAG | None = None
 
@@ -43,12 +49,35 @@ async def lifespan(app: FastAPI):
         for sample in SAMPLES_DIR.iterdir():
             shutil.copy(sample, DOCS_DIR / sample.name)
     _rag = RAG()
-    with _lock:
-        _rag.sync(DOCS_DIR)
+    try:
+        with _lock:
+            report = _rag.sync(DOCS_DIR)
+        for name, reason in report.failed.items():
+            log.warning("Skipped %s: %s", Path(name).name, reason)
+    except genai_errors.APIError as exc:
+        # The files are safe on disk and the next change syncs them, so still start.
+        log.error("Gemini failed while indexing at startup: %s", exc)
     yield
 
 
 app = FastAPI(title="Rag", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def check_password(request: Request, call_next):
+    """Optional login: set RAG_PASSWORD and the browser asks for it. Any user name works."""
+    password = os.getenv("RAG_PASSWORD")
+    # Hosts call the health check without a login.
+    if not password or request.url.path == "/api/health":
+        return await call_next(request)
+    scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
+    try:
+        given = base64.b64decode(encoded, validate=True).partition(b":")[2] if scheme.lower() == "basic" else b""
+    except ValueError:
+        given = b""
+    if secrets.compare_digest(given, password.encode()):
+        return await call_next(request)
+    return JSONResponse({"detail": "Wrong or missing password."}, 401, {"WWW-Authenticate": 'Basic realm="Rag", charset="UTF-8"'})
 
 
 @app.exception_handler(genai_errors.APIError)
@@ -72,6 +101,7 @@ def _report(report: SyncReport) -> dict:
         "updated": names(report.updated),
         "removed": names(report.removed),
         "unchanged": len(report.unchanged),
+        "failed": {Path(p).name: reason for p, reason in report.failed.items()},
     }
 
 
@@ -140,14 +170,25 @@ async def upload_documents(files: list[UploadFile]):
         data = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(data) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, f"{file.filename} is larger than 5 MB.")
+        if path.suffix.lower() == ".pdf":
+            # Check before saving, so a damaged file never lands in the docs folder.
+            try:
+                await run_in_threadpool(pdf_text, io.BytesIO(data))
+            except UnreadableDocument as exc:
+                raise HTTPException(400, f"{path.name}: {exc}") from exc
         staged.append((path, data))
-    with _lock:
-        existing = {p.name for p in DOCS_DIR.iterdir()}
-        if len(existing | {p.name for p, _ in staged}) > MAX_DOCS:
-            raise HTTPException(400, f"Limit of {MAX_DOCS} documents reached.")
-        for path, data in staged:
-            path.write_bytes(data)
-        return _sync()
+
+    def save() -> dict:
+        with _lock:
+            existing = {p.name for p in DOCS_DIR.iterdir()}
+            if len(existing | {p.name for p, _ in staged}) > MAX_DOCS:
+                raise HTTPException(400, f"Limit of {MAX_DOCS} documents reached.")
+            for path, data in staged:
+                path.write_bytes(data)
+            return _sync()
+
+    # Embedding waits for Gemini. In a thread, other requests keep working meanwhile.
+    return await run_in_threadpool(save)
 
 
 @app.delete("/api/documents/{name}")

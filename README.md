@@ -76,7 +76,7 @@ on a cold start or be unavailable on another instance. This deployment is suitab
 for a demo; durable document management requires shared external storage.
 Fresh instances index the sample documents using your Gemini API key.
 
-The app has no login: anyone with the URL can access documents and use your Gemini quota.
+Set `RAG_PASSWORD` too. Without it, anyone with the URL can access documents and use your Gemini quota.
 
 ## Deploying to Render
 
@@ -90,7 +90,7 @@ Heads-up for the free plan: the service sleeps after ~15 minutes idle (first req
 ~30s), and the disk is wiped on every restart or deploy, so uploaded docs reset to the samples.
 Attach a persistent disk (paid) and point `RAG_DOCS_DIR` / `RAG_STORE_DIR` at it to keep them.
 
-The app has no login: anyone with the URL can upload documents and use your Gemini quota.
+Set `RAG_PASSWORD` too. Without it, anyone with the URL can upload documents and use your Gemini quota.
 
 ## Configuration
 
@@ -101,6 +101,7 @@ Set these in `.env` or the environment:
 | `GEMINI_API_KEY` | — | required |
 | `RAG_CHAT_MODEL` | `gemini-flash-lite-latest` | model that writes the answers |
 | `RAG_EMBED_MODEL` | `gemini-embedding-001` | 768-dim embeddings |
+| `RAG_PASSWORD` | — | if set, the web app and the API ask for it (any user name works) |
 | `RAG_STORE_DIR` | `.rag_store` | where the index lives |
 | `RAG_DOCS_DIR` | `data/docs` | where the web app keeps documents |
 | `RAG_CHUNK_SIZE` / `RAG_CHUNK_OVERLAP` | `800` / `150` | characters |
